@@ -25,6 +25,7 @@ import {
 } from '@/lib/credentialReport'
 import type { Institution } from '@/components/educator/types'
 import { ModalShell } from '@/components/educator/ui'
+import { edShared } from '@/components/educator/edStyles'
 import { Download, BadgeCheck } from 'lucide-react'
 
 /* ── Small marks ───────────────────────────────────────────────────── */
@@ -166,7 +167,7 @@ function FamilyBlock({ idx, caps, blurb, runTitles }: {
 /* ── The modal ─────────────────────────────────────────────────────── */
 
 export function CredentialModal({
-  student, scores, schoolName, institution, runs: runsProp, onClose,
+  student, scores, schoolName, institution, runs: runsProp, buy = true, onClose,
 }: {
   student: EdStudent
   /** Live-aware scores (the profile passes what it displays). */
@@ -175,6 +176,9 @@ export function CredentialModal({
   institution: Institution
   /** The runs the profile shows (lazy-generated or live). */
   runs?: import('@/lib/educator').ScenarioRun[]
+  /** The $39 purchase moment below the document. On the corporate side the
+   *  employer is the buyer of ACCESS, not of the credential — pass false. */
+  buy?: boolean
   onClose: () => void
 }) {
   const [purchased, setPurchased] = useState(false)
@@ -194,7 +198,10 @@ export function CredentialModal({
   const atar = Math.min(99, 55 + Math.round(overall * 0.45))
   const wam = Math.min(92, 48 + Math.round(overall * 0.42))
   const yearLabel = uni ? UNI_YEAR_LABEL[student.yearGroup] ?? `Year ${student.yearGroup}` : `Year ${student.yearGroup}`
-  const credentialId = `LCH-2026-NSW-${(1000 + (student.id.length * 97 + student.id.charCodeAt(2) * 31) % 9000)}`
+  // Sum the whole id — charCodeAt(2) is NaN for short ids (corporate pool
+  // candidates have ids like "7"), which printed "LCH-2026-NSW-NaN".
+  const idSum = Array.from(student.id).reduce((n, ch) => n + ch.charCodeAt(0), 0)
+  const credentialId = `LCH-2026-NSW-${(1000 + (student.id.length * 97 + idSum * 31) % 9000)}`
 
   // Deterministic engagement numbers (demo — the real build reads the record).
   let hash = 0
@@ -512,6 +519,7 @@ export function CredentialModal({
       </div>
 
       {/* ── Purchase — the sales moment stays wrapped around it ────── */}
+      {buy && (
       <div className="cred-buy">
         {purchased ? (
           <div className="cred-done">
@@ -530,7 +538,13 @@ export function CredentialModal({
           </>
         )}
       </div>
+      )}
 
+      {/* edShared carries the .ed-modal-* shell rules. The educator
+          dashboard injects it too (harmless duplicate), but the corporate
+          side opens this modal without that dashboard mounted — without
+          this, the modal renders unstyled and invisible there. */}
+      <style>{edShared}</style>
       <style>{crpStyles}</style>
     </ModalShell>
   )

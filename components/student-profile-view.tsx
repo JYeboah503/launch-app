@@ -27,6 +27,12 @@ interface StudentProfileViewProps {
   onChallengesClick?: () => void
   roleSkills?: string[]
   allStudentsData?: Array<{ id: string; name: string; capabilities: Array<{ name: string; level: number }> }>
+  /** Standing in the national Launch pool (0–100 percentile). */
+  poolPercentile?: number
+  /** Per-candidate signal integrity for the scorecard header. */
+  signal?: { aiPassed: boolean; medianMins: number }
+  /** Opens the candidate's full six-page Capability Report. */
+  onOpenReport?: () => void
 }
 
 export function StudentProfileView({
@@ -36,6 +42,9 @@ export function StudentProfileView({
   onChallengesClick,
   roleSkills,
   allStudentsData,
+  poolPercentile,
+  signal,
+  onOpenReport,
 }: StudentProfileViewProps) {
   const [, setExpandedCapability] = useState<string | null>(null)
 
@@ -43,10 +52,47 @@ export function StudentProfileView({
     <div className="space-y-8">
       {/* Header */}
       <div className="editorial-card p-8 space-y-5">
-        <div>
-          <div className="editorial-eyebrow mb-2">Candidate</div>
-          <h1 className="editorial-display-sm"><CandidateName name={student.name} suffix="." /></h1>
+        <div className="flex items-start justify-between gap-6 flex-wrap">
+          <div>
+            <div className="editorial-eyebrow mb-2">Candidate</div>
+            <h1 className="editorial-display-sm"><CandidateName name={student.name} suffix="." /></h1>
+          </div>
+          {onOpenReport && (
+            <button type="button" onClick={onOpenReport} className="corp-btn corp-btn-primary" style={{ flexShrink: 0 }}>
+              Open full Capability Report →
+            </button>
+          )}
         </div>
+
+        {/* Scorecard strip — pool standing + signal integrity at a glance */}
+        {(poolPercentile !== undefined || signal) && (
+          <div className="flex flex-wrap gap-2">
+            {poolPercentile !== undefined && (
+              <span
+                className="editorial-mono px-3 py-1.5 rounded-full"
+                style={{ background: 'var(--launch-navy)', color: '#fdfbf4', fontSize: 11 }}
+              >
+                Top {Math.max(1, 100 - poolPercentile)}% of the Launch pool
+              </span>
+            )}
+            {signal?.aiPassed && (
+              <span
+                className="editorial-mono px-3 py-1.5 rounded-full"
+                style={{ background: 'rgba(27,158,143,0.12)', color: 'var(--launch-teal-3)', fontSize: 11 }}
+              >
+                ✓ AI-integrity passed
+              </span>
+            )}
+            {signal && (
+              <span
+                className="editorial-mono px-3 py-1.5 rounded-full"
+                style={{ background: 'rgba(14,24,51,0.06)', color: 'var(--lq-ink-2)', fontSize: 11 }}
+              >
+                {signal.medianMins} min median observed reasoning
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-2">
           {student.interests.map((interest) => (

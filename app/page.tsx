@@ -30,6 +30,16 @@ import { MOCK_STUDENTS, STUDENT_PROFILES, CHALLENGES } from '@/lib/mock-data'
 import { MoreHorizontal, Lock, Unlock, Trash2, X, Copy } from 'lucide-react'
 import type { Student } from '@/components/student-list'
 import { AnimatedCounter } from '@/components/motion'
+import {
+  poolBenchmarks, intakeAnalytics, integrityStats, roiStats, percentileOf,
+  candidateCapScores, overallOf, idHash, submissionOverall,
+} from '@/lib/corporateInsights'
+import { FunnelBars, CapabilityBenchBars, PoolDistribution, IntegrityPanel, RoiStrip } from '@/components/corporate-insights'
+import { CredentialModal } from '@/components/educator/CredentialModal'
+import {
+  mulberry32, generateScenarioHistory, UNI_DECISION_BANK, UNI_ASSIGNABLE_SCENARIOS,
+  type EdStudent, type CapabilityScores,
+} from '@/lib/educator'
 
 export default function Page() {
   // Two-door entry: 'landing' shows Schools / Companies. Companies routes
@@ -193,6 +203,16 @@ export default function Page() {
       .sort((a, b) => (b.overallScore || 0) - (a.overallScore || 0))
       .slice(0, 3)
   }, [])
+
+  /** The four "money modules" on the overview — funnel, intake capability
+   *  profile, pool benchmarking, signal integrity, ROI. All deterministic
+   *  from submissions + the 1,200-strong pool (lib/corporateInsights). */
+  const poolBench = useMemo(() => poolBenchmarks(MOCK_STUDENTS), [])
+  const intake = useMemo(() => intakeAnalytics(submissions, poolBench), [submissions, poolBench])
+  const signal = useMemo(() => integrityStats(submissions), [submissions])
+  const roi = useMemo(() => roiStats(submissions, intake), [submissions, intake])
+  /** Candidate drill-in: full six-page Capability Report modal. */
+  const [showCandidateReport, setShowCandidateReport] = useState(false)
 
   // Filter students based on selections
   const filteredStudents: Student[] = useMemo(() => {
@@ -388,6 +408,52 @@ export default function Page() {
 
   // If student selected, show profile view
   if (selectedStudent) {
+    // Candidate scorecard extras — full 10-capability profile, standing in
+    // the national pool, and the six-page Capability Report (the same
+    // document the education side issues; here it's what the employer is
+    // paying to see). All deterministic from the candidate's id.
+    const candScores = candidateCapScores(selectedStudent.id, selectedStudent.capabilities)
+    // Pool standing must come from the same scale the pool is ranked on —
+    // the catalogue's overallScore (or the submission's derived overall) —
+    // not the mean of capability scores, or the chip here contradicts the
+    // "Top n%" shown on the overview's standouts list.
+    const candPoolEntry = MOCK_STUDENTS.find((m) => m.id === selectedStudent.id)
+    const candSubEntry = submissions.find((s) => s.id === selectedStudent.id)
+    const candOverall = candPoolEntry?.overallScore
+      ?? (candSubEntry ? submissionOverall(candSubEntry) : overallOf(candScores))
+    const candPercentile = percentileOf(candOverall, poolBench)
+    const candHash = idHash(selectedStudent.id)
+    const reportRuns = generateScenarioHistory(
+      mulberry32(candHash), candScores, selectedStudent.id, UNI_DECISION_BANK, UNI_ASSIGNABLE_SCENARIOS)
+    const firstSnap: CapabilityScores = {}
+    for (const cap of Object.keys(candScores)) {
+      firstSnap[cap] = Math.max(35, (candScores[cap] ?? 0) - 4 - (idHash(`${selectedStudent.id}:${cap}:w0`) % 8))
+    }
+    const reportStudent: EdStudent = {
+      id: selectedStudent.id,
+      name: selectedStudent.name,
+      email: '',
+      initials: selectedStudent.name.split(' ').map((w: string) => w[0] ?? '').join('').slice(0, 2).toUpperCase(),
+      yearGroup: 3,
+      course: selectedStudent.degree
+        ? (selectedStudent.degree.startsWith('B.') ? selectedStudent.degree : `B. ${selectedStudent.degree}`)
+        : 'Undergraduate',
+      careerInterest: selectedStudent.interests?.[0],
+      totalUseHours: Math.round((8 + (candHash % 70) / 10) * 10) / 10,
+      parentName: '',
+      parentEmail: '',
+      scores: candScores,
+      history: [
+        { date: new Date(Date.UTC(2026, 4, 1)).toISOString(), scores: firstSnap },
+        { date: new Date(Date.UTC(2026, 5, 20)).toISOString(), scores: candScores },
+      ],
+      streakWeeks: 2 + (candHash % 6),
+      badges: [],
+      lastActive: new Date(Date.UTC(2026, 5, 20)).toISOString(),
+    }
+    const reportSchool = selectedStudent.school && selectedStudent.school !== '—'
+      ? selectedStudent.school
+      : 'Launch Institute'
     return (
       <main className="min-h-screen" style={{ background: 'var(--corp-canvas)' }}>
         <PartnerLogoTag />
@@ -426,8 +492,22 @@ export default function Page() {
               name: s.name,
               capabilities: s.topCapabilities,
             })) : undefined}
+            poolPercentile={candPercentile}
+            signal={{ aiPassed: true, medianMins: 28 + (candHash % 14) }}
+            onOpenReport={() => setShowCandidateReport(true)}
           />
         </div>
+        {showCandidateReport && (
+          <CredentialModal
+            student={reportStudent}
+            scores={candScores}
+            schoolName={reportSchool}
+            institution="university"
+            runs={reportRuns}
+            buy={false}
+            onClose={() => setShowCandidateReport(false)}
+          />
+        )}
       </main>
     )
   }
@@ -843,13 +923,70 @@ export default function Page() {
                   className="editorial-stat"
                   style={{ fontSize: 'clamp(28px, 3vw, 44px)', color: 'var(--launch-navy)', lineHeight: 1 }}
                 >
-                  <AnimatedCounter value={s.value} duration={1100} />
+                  {/* key remounts the counter when submissions hydrate after
+                      mount — otherwise it stays stuck on the initial 0. */}
+                  <AnimatedCounter key={`${s.label}:${s.value}`} value={s.value} duration={1100} />
                 </div>
                 <div className="mt-3 pt-3 border-t border-[var(--lq-line)] editorial-mono" style={{ color: 'var(--lq-ink-3)' }}>
                   {s.helper}
                 </div>
               </button>
             ))}
+          </div>
+
+          {/* 2b. Pipeline analytics — the funnel + what this intake is made of */}
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-2 pb-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <section className="corp-card p-5">
+              <div className="flex items-baseline justify-between mb-5">
+                <h2 className="editorial-display-sm" style={{ fontSize: 18, color: 'var(--lq-ink)' }}>
+                  Pipeline this intake
+                </h2>
+                <span className="editorial-mono" style={{ color: 'var(--lq-ink-3)' }}>Live</span>
+              </div>
+              <FunnelBars intake={intake} />
+            </section>
+            <section className="corp-card p-5">
+              <div className="flex items-baseline justify-between mb-5">
+                <h2 className="editorial-display-sm" style={{ fontSize: 18, color: 'var(--lq-ink)' }}>
+                  What this intake is made of
+                </h2>
+                <span className="editorial-mono" style={{ color: 'var(--lq-ink-3)' }}>10 capabilities</span>
+              </div>
+              <CapabilityBenchBars intake={intake} pool={poolBench} />
+            </section>
+          </div>
+
+          {/* 2c. Talent-pool benchmark + hiring-signal integrity */}
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 pb-4 grid grid-cols-1 lg:grid-cols-5 gap-4">
+            <section className="corp-card p-5 lg:col-span-3">
+              <div className="flex items-baseline justify-between mb-4">
+                <h2 className="editorial-display-sm" style={{ fontSize: 18, color: 'var(--lq-ink)' }}>
+                  Where your intake sits in the national pool
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setCorporateNav('standouts')}
+                  className="editorial-mono"
+                  style={{ color: 'var(--launch-navy)' }}
+                >
+                  See the top of the pool →
+                </button>
+              </div>
+              <PoolDistribution intake={intake} pool={poolBench} />
+            </section>
+            <section className="corp-card p-5 lg:col-span-2">
+              <div className="flex items-baseline justify-between mb-4">
+                <h2 className="editorial-display-sm" style={{ fontSize: 18, color: 'var(--lq-ink)' }}>
+                  Signal you can trust
+                </h2>
+              </div>
+              <IntegrityPanel integrity={signal} />
+            </section>
+          </div>
+
+          {/* 2d. ROI — the line the CFO reads */}
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 pb-2">
+            <RoiStrip roi={roi} />
           </div>
 
           {/* 3. "Right now" — two panels side-by-side: recent submissions + standouts */}
@@ -961,6 +1098,9 @@ export default function Page() {
                       </div>
                     </div>
                     <div className="flex items-center gap-3 flex-shrink-0">
+                      <span className="corp-chip">
+                        Top {Math.max(1, 100 - percentileOf(s.overallScore, poolBench))}%
+                      </span>
                       <span
                         className="editorial-mono"
                         style={{ color: 'var(--launch-navy)', fontSize: 18, fontWeight: 600 }}
